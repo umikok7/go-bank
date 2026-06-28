@@ -8,7 +8,7 @@ import (
 )
 
 func main() {
-	s := NewAPIServer(":3000")
+	s := NewAPIServer(":3001")
 
 	if err := s.Run(); err != nil {
 		log.Fatal(err)
