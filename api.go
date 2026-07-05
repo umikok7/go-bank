@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/gorilla/mux"
 )
@@ -15,7 +16,7 @@ type APIServer struct {
 }
 
 type ApiError struct {
-	Error string
+	Error string `json:"error"`
 }
 
 func NewAPIServer(listenAddr string, storage Storage) *APIServer {
@@ -43,7 +44,8 @@ func makeHTTPHandlerFunc(f func(w http.ResponseWriter, r *http.Request) error) h
 func (s *APIServer) Run() error {
 	router := mux.NewRouter()
 	router.HandleFunc("/account", makeHTTPHandlerFunc(s.handleAccount))
-	router.HandleFunc("/account/{id}", makeHTTPHandlerFunc(s.handleGetAccountByID))
+	router.HandleFunc("/account/{id}", makeHTTPHandlerFunc(s.handleAccountByID))
+	router.HandleFunc("/transfer", makeHTTPHandlerFunc(s.handleTransfer))
 
 	log.Println("http server run on", s.listenAddr)
 
@@ -57,17 +59,22 @@ func (s *APIServer) handleAccount(w http.ResponseWriter, r *http.Request) error 
 	if r.Method == http.MethodPost {
 		return s.handleCreateAccount(w, r)
 	}
-	if r.Method == http.MethodDelete {
-		return s.handleDeleteAccount(w, r)
-	}
-
 	return fmt.Errorf("method not allowed: %s", r.Method)
 }
 
-func (s *APIServer) handleGetAccountByID(w http.ResponseWriter, r *http.Request) error {
-	id := mux.Vars(r)["id"]
-	fmt.Println(id)
-	return WriteJSON(w, http.StatusOK, &Account{})
+func (s *APIServer) handleAccountByID(w http.ResponseWriter, r *http.Request) error {
+	if r.Method == http.MethodGet {
+		i, err := s.GetID(r)
+		account, err := s.storage.GetAccountByID(i)
+		if err != nil {
+			return fmt.Errorf("account not found")
+		}
+		return WriteJSON(w, http.StatusOK, &account)
+	}
+	if r.Method == http.MethodDelete {
+		return s.handleDeleteAccount(w, r)
+	}
+	return fmt.Errorf("method not allowed: %s", r.Method)
 }
 
 func (s *APIServer) handleGetAccount(w http.ResponseWriter, r *http.Request) error {
@@ -92,9 +99,35 @@ func (s *APIServer) handleCreateAccount(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *APIServer) handleDeleteAccount(w http.ResponseWriter, r *http.Request) error {
-	return nil
+	id, err := s.GetID(r)
+	if err != nil {
+		return err
+	}
+	err = s.storage.DeleteAccount(id)
+	if err != nil {
+		return err
+	}
+	return WriteJSON(w, http.StatusOK, map[string]int{
+		"delete id:": id,
+	})
 }
 
 func (s *APIServer) handleTransfer(w http.ResponseWriter, r *http.Request) error {
+	transferReq := TransferRequest{}
+	if err := json.NewDecoder(r.Body).Decode(&transferReq); err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	fmt.Printf("transferReq: %+v\n", transferReq)
 	return nil
+}
+
+func (s *APIServer) GetID(r *http.Request) (int, error) {
+	id := mux.Vars(r)["id"]
+	fmt.Println(id)
+	i, err := strconv.Atoi(id)
+	if err != nil {
+		return i, err
+	}
+	return i, nil
 }

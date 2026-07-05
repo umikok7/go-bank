@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+type TransferRequest struct {
+	ToAccount int `json:"to_account"`
+	Account   int `json:"account"`
+}
+
 type CreateAccountReq struct {
 	FirstName string `json:"firstName"`
 	LastName  string `json:"lastName"`

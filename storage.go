@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -62,6 +63,10 @@ func (s *PostgresStorage) CreateAccount(account *Account) error {
 }
 
 func (s *PostgresStorage) DeleteAccount(id int) error {
+	_, err := s.db.Query("delete from accounts where id = $1", id)
+	if err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -76,14 +81,7 @@ func (s *PostgresStorage) GetAccounts() ([]*Account, error) {
 	}
 	var accounts []*Account
 	for rows.Next() {
-		account := new(Account)
-		err = rows.Scan(
-			&account.Id,
-			&account.FirstName,
-			&account.LastName,
-			&account.Number,
-			&account.Balance,
-			&account.CreateAt)
+		account, err := s.ScanIntoAccount(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -92,6 +90,28 @@ func (s *PostgresStorage) GetAccounts() ([]*Account, error) {
 	return accounts, nil
 }
 
+func (s *PostgresStorage) ScanIntoAccount(rows *sql.Rows) (*Account, error) {
+	account := new(Account)
+	err := rows.Scan(
+		&account.Id,
+		&account.FirstName,
+		&account.LastName,
+		&account.Number,
+		&account.Balance,
+		&account.CreateAt)
+	if err != nil {
+		return nil, err
+	}
+	return account, nil
+}
+
 func (s *PostgresStorage) GetAccountByID(id int) (*Account, error) {
-	return nil, nil
+	rows, err := s.db.Query("select * from accounts where id = $1;", id)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		return s.ScanIntoAccount(rows)
+	}
+	return nil, fmt.Errorf("account not found")
 }
