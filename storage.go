@@ -14,6 +14,7 @@ type Storage interface {
 	UpdateAccount(*Account) error
 	GetAccounts() ([]*Account, error)
 	GetAccountByID(int) (*Account, error)
+	GetAccountByNumber(int64) (*Account, error)
 }
 
 type PostgresStorage struct {
@@ -43,6 +44,7 @@ func (s *PostgresStorage) CreateAccountTable() error {
 			first_name VARCHAR(50) NOT NULL,
 			last_name VARCHAR(50) NOT NULL,
 			number serial,
+		    encrypted_password VARCHAR(255) NOT NULL,
 			balance serial,
 			created_at TIMESTAMP 
 		)
@@ -51,13 +53,24 @@ func (s *PostgresStorage) CreateAccountTable() error {
 	return err
 }
 
+func (s *PostgresStorage) GetAccountByNumber(number int64) (*Account, error) {
+	rows, err := s.db.Query("select * from accounts WHERE number = $1", number)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		return s.ScanIntoAccount(rows)
+	}
+	return nil, fmt.Errorf("account not found, number: %s", number)
+}
+
 func (s *PostgresStorage) CreateAccount(account *Account) error {
 	row := s.db.QueryRow(`
 		insert into accounts 
-		(first_name, last_name, number, balance, created_at)
-		values ($1, $2, $3, $4, $5)
+		(first_name, last_name, number, encrypted_password ,balance, created_at)
+		values ($1, $2, $3, $4, $5, $6)
 		returning id;`,
-		account.FirstName, account.LastName, account.Number, account.Balance, time.Now().UTC())
+		account.FirstName, account.LastName, account.Number, account.EncryptedPassword, account.Balance, time.Now().UTC())
 	err := row.Scan(&account.Id)
 	return err
 }
@@ -98,7 +111,8 @@ func (s *PostgresStorage) ScanIntoAccount(rows *sql.Rows) (*Account, error) {
 		&account.LastName,
 		&account.Number,
 		&account.Balance,
-		&account.CreateAt)
+		&account.CreateAt,
+		&account.EncryptedPassword)
 	if err != nil {
 		return nil, err
 	}

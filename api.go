@@ -47,6 +47,7 @@ func makeHTTPHandlerFunc(f func(w http.ResponseWriter, r *http.Request) error) h
 
 func (s *APIServer) Run() error {
 	router := mux.NewRouter()
+	router.HandleFunc("/login", makeHTTPHandlerFunc(s.handleLogin))
 	router.HandleFunc("/account", makeHTTPHandlerFunc(s.handleAccount))
 	router.HandleFunc("/account/{id}", withJWTAuth(makeHTTPHandlerFunc(s.handleAccountByID), s.storage))
 	router.HandleFunc("/transfer", makeHTTPHandlerFunc(s.handleTransfer))
@@ -54,6 +55,34 @@ func (s *APIServer) Run() error {
 	log.Println("http server run on", s.listenAddr)
 
 	return http.ListenAndServe(s.listenAddr, router)
+}
+
+func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) error {
+	if r.Method != http.MethodPost {
+		return fmt.Errorf("method not allowed: %s", r.Method)
+	}
+	req := LoginRequest{}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return err
+	}
+	acc, err := s.storage.GetAccountByNumber(req.Number)
+	if err != nil {
+		return err
+	}
+	if !acc.ValidatePassword(req.Password) {
+		return fmt.Errorf("not authorized")
+	}
+	//fmt.Printf("account: %+v\n", acc)
+	token, err := createJWT(acc)
+	if err != nil {
+		return err
+	}
+	resp := LoginResponse{
+		Number: req.Number,
+		Token:  token,
+	}
+
+	return WriteJSON(w, http.StatusOK, resp)
 }
 
 func (s *APIServer) handleAccount(w http.ResponseWriter, r *http.Request) error {
@@ -94,16 +123,19 @@ func (s *APIServer) handleCreateAccount(w http.ResponseWriter, r *http.Request) 
 	if err := json.NewDecoder(r.Body).Decode(&createAccountReq); err != nil {
 		return err
 	}
-	account := NewAccount(createAccountReq.FirstName, createAccountReq.LastName)
+	account, err := NewAccount(createAccountReq.FirstName, createAccountReq.LastName, createAccountReq.Password)
+	if err != nil {
+		return err
+	}
 	if err := s.storage.CreateAccount(account); err != nil {
 		return err
 	}
 
-	tokenString, err := createJWT(account)
-	if err != nil {
-		return err
-	}
-	fmt.Println("tokenString:", tokenString)
+	//tokenString, err := createJWT(account)
+	//if err != nil {
+	//	return err
+	//}
+	//fmt.Println("tokenString:", tokenString)
 
 	return WriteJSON(w, http.StatusOK, account)
 }
