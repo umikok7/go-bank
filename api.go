@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/gorilla/mux"
 )
+
+// eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJFeHBpcmVzQXQiOjE1MDAwLCJhY2NvdW50TnVtYmVyIjoyNDQ1NTd9.F8A4SUMXLC-ebpA4Djo2jB3qfnzYKWHXCd0so5wxQUw
 
 type APIServer struct {
 	listenAddr string
@@ -44,7 +48,7 @@ func makeHTTPHandlerFunc(f func(w http.ResponseWriter, r *http.Request) error) h
 func (s *APIServer) Run() error {
 	router := mux.NewRouter()
 	router.HandleFunc("/account", makeHTTPHandlerFunc(s.handleAccount))
-	router.HandleFunc("/account/{id}", makeHTTPHandlerFunc(s.handleAccountByID))
+	router.HandleFunc("/account/{id}", withJWTAuth(makeHTTPHandlerFunc(s.handleAccountByID), s.storage))
 	router.HandleFunc("/transfer", makeHTTPHandlerFunc(s.handleTransfer))
 
 	log.Println("http server run on", s.listenAddr)
@@ -95,6 +99,12 @@ func (s *APIServer) handleCreateAccount(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 
+	tokenString, err := createJWT(account)
+	if err != nil {
+		return err
+	}
+	fmt.Println("tokenString:", tokenString)
+
 	return WriteJSON(w, http.StatusOK, account)
 }
 
@@ -120,6 +130,62 @@ func (s *APIServer) handleTransfer(w http.ResponseWriter, r *http.Request) error
 	defer r.Body.Close()
 	fmt.Printf("transferReq: %+v\n", transferReq)
 	return nil
+}
+
+func permissionDeniedError(w http.ResponseWriter) error {
+	return WriteJSON(w, http.StatusForbidden, ApiError{Error: "permission denied"})
+}
+
+func withJWTAuth(fn http.HandlerFunc, storage Storage) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fmt.Println("withJWTAuth Called")
+		tokenString := r.Header.Get("x-jwt-token")
+		token, err := validateJWT(tokenString)
+		if err != nil {
+			_ = permissionDeniedError(w)
+			return
+		}
+		if !token.Valid {
+			_ = permissionDeniedError(w)
+			return
+		}
+		id := mux.Vars(r)["id"]
+		i, _ := strconv.Atoi(id)
+		account, err := storage.GetAccountByID(i)
+		if err != nil {
+			_ = permissionDeniedError(w)
+			return
+		}
+		claims := token.Claims.(jwt.MapClaims)
+		// float64?????!!!!
+		//panic(reflect.TypeOf(claims["accountNumber"]))
+		if account.Number != int64(claims["accountNumber"].(float64)) {
+			_ = permissionDeniedError(w)
+			return
+		}
+
+		fn(w, r)
+	}
+}
+
+func validateJWT(tokenString string) (*jwt.Token, error) {
+	secret := os.Getenv("JWT_SECRET")
+	return jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+		return []byte(secret), nil
+	})
+}
+
+func createJWT(account *Account) (string, error) {
+	claims := jwt.MapClaims{
+		"ExpiresAt":     15000,
+		"accountNumber": account.Number,
+	}
+	secret := os.Getenv("JWT_SECRET")
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return token.SignedString([]byte(secret))
 }
 
 func (s *APIServer) GetID(r *http.Request) (int, error) {
